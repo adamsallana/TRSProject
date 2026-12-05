@@ -42,8 +42,13 @@ import java.util.concurrent.atomic.AtomicInteger
 data class MakeCallRequest(
     val toPhoneNumber: String,
     val fromPhoneNumber: String? = null,
-    val webhookUrl: String? = null
-)
+    val webhookUrl: String? = null,
+    /** "google" | "deepgram"; anything else uses the default engine. */
+    val transcriptionEngine: String? = null,
+    val partialResults: Boolean? = null
+) {
+    internal fun transcriptionSettings() = TranscriptionSettings.from(transcriptionEngine, partialResults?.toString())
+}
 
 @Serializable
 data class MakeCallResponse(
@@ -56,9 +61,14 @@ data class MakeCallResponse(
 data class CallSidRequest(
     val callSid: String? = null,
     val sid: String? = null,
-    val call_sid: String? = null
+    val call_sid: String? = null,
+    /** Used when accepting an incoming call; see [MakeCallRequest]. */
+    val transcriptionEngine: String? = null,
+    val partialResults: Boolean? = null
 ) {
     fun resolvedSid(): String? = (callSid ?: sid ?: call_sid)?.takeIf { it.isNotBlank() }
+
+    internal fun transcriptionSettings() = TranscriptionSettings.from(transcriptionEngine, partialResults?.toString())
 }
 
 @Serializable
@@ -170,18 +180,36 @@ private const val INBOUND_TRACK = "inbound_track"
 private const val OUTBOUND_TRACK = "outbound_track"
 private val transcriptionTrack: String = System.getenv("TRANSCRIPTION_TRACK")?.takeIf { it.isNotBlank() } ?: "both_tracks"
 
-// speechTimeout must be an integer (not "auto") when speechModel is set
-private val GATHER_TWIML = """
-    <?xml version="1.0" encoding="UTF-8"?>
-    <Response>
-        <Gather input="speech" action="/api/twilio-speech-callback" method="POST"
-                speechTimeout="1" timeout="5" speechModel="phone_call" enhanced="true"
-                actionOnEmptyResult="false"
-                partialResultCallback="$publicBaseUrl/api/twilio-speech-partial"
-                partialResultCallbackMethod="POST" />
-        <Redirect method="POST">/api/twiml/gather</Redirect>
-    </Response>
-""".trimIndent()
+/** Reads the transcription settings that the app put in this webhook's query string. */
+private fun RoutingContext.transcriptionSettings(): TranscriptionSettings {
+    val query = call.request.queryParameters
+    return TranscriptionSettings.from(
+        query[TranscriptionSettings.ENGINE_PARAM],
+        query[TranscriptionSettings.PARTIAL_PARAM]
+    )
+}
+
+// speechTimeout must be an integer (not "auto") when speechModel is set. The settings ride along on
+// the action and redirect URLs so every turn of the loop keeps them.
+internal fun gatherTwiml(settings: TranscriptionSettings): String {
+    val engine = settings.engine
+    val enhancedAttr = if (engine.gatherEnhanced) """enhanced="true" """ else ""
+    val partialAttrs = if (settings.partialResults) {
+        """partialResultCallback="$publicBaseUrl/api/twilio-speech-partial" partialResultCallbackMethod="POST" """
+    } else {
+        ""
+    }
+    val query = settings.toTwimlQuery()
+    return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Response>
+            <Gather input="speech" action="/api/twilio-speech-callback$query" method="POST"
+                    speechTimeout="1" timeout="5" speechModel="${engine.gatherSpeechModel}" $enhancedAttr
+                    actionOnEmptyResult="false" $partialAttrs/>
+            <Redirect method="POST">/api/twiml/gather$query</Redirect>
+        </Response>
+    """.trimIndent()
+}
 
 // Keeps the call open while the real-time transcription runs. Long pauses rather than frequent
 // redirects; the session runs until the call ends.
@@ -196,14 +224,17 @@ private val HOLD_TWIML = """
 // Starts captioning, then connects the bidirectional media stream that carries the app user's
 // mic audio into the call. <Connect> blocks for the rest of the call; if the stream ends early
 // (e.g. server restart) the call falls through to the hold loop, and the transcription keeps going.
-private val REALTIME_TWIML = """
+// The status callback carries the settings so an error fallback to Gather keeps them.
+internal fun realtimeTwiml(settings: TranscriptionSettings): String = """
     <?xml version="1.0" encoding="UTF-8"?>
     <Response>
         <Start>
             <Transcription name="captions"
-                           statusCallbackUrl="$publicBaseUrl/api/transcription-callback"
+                           statusCallbackUrl="$publicBaseUrl/api/transcription-callback${settings.toTwimlQuery()}"
                            track="$transcriptionTrack"
-                           partialResults="true"
+                           transcriptionEngine="${settings.engine.twilioName}"
+                           speechModel="${settings.engine.speechModel}"
+                           partialResults="${settings.partialResults}"
                            languageCode="en-US"
                            enableAutomaticPunctuation="true" />
         </Start>
@@ -212,10 +243,14 @@ private val REALTIME_TWIML = """
     </Response>
 """.trimIndent()
 
-private fun callTwiml(): String = when (captionMode) {
-    CaptionMode.REALTIME -> REALTIME_TWIML
-    CaptionMode.GATHER -> GATHER_TWIML
+internal fun callTwiml(settings: TranscriptionSettings): String = when (captionMode) {
+    CaptionMode.REALTIME -> realtimeTwiml(settings)
+    CaptionMode.GATHER -> gatherTwiml(settings)
 }
+
+/** Webhook Twilio fetches when the call connects, with the user's settings in the query string. */
+private fun callTwimlUrl(settings: TranscriptionSettings): URI =
+    URI.create("$publicBaseUrl/api/twiml?${settings.toQuery()}")
 
 /**
  * Groups interim and final transcription segments into utterances so each utterance keeps one
@@ -335,17 +370,23 @@ private fun initTwilio(): Boolean {
 private const val MISSING_CREDENTIALS =
     "Twilio credentials (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN) are not configured on the server."
 
-/** Reads a callSid from a JSON body, falling back to the `callSid`/`sid` query parameters. */
-private suspend fun RoutingContext.receiveCallSid(): String? {
-    val fromBody = try {
-        call.receive<CallSidRequest>().resolvedSid()
+/**
+ * Reads a call action's JSON body. The callSid falls back to the `callSid`/`sid` query parameters;
+ * check [CallSidRequest.resolvedSid] for null.
+ */
+private suspend fun RoutingContext.receiveCallRequest(): CallSidRequest {
+    val body = try {
+        call.receive<CallSidRequest>()
     } catch (e: Exception) {
-        null
+        CallSidRequest()
     }
-    return fromBody
+    val sid = body.resolvedSid()
         ?: call.request.queryParameters["callSid"]?.takeIf { it.isNotBlank() }
         ?: call.request.queryParameters["sid"]?.takeIf { it.isNotBlank() }
+    return body.copy(callSid = sid)
 }
+
+private suspend fun RoutingContext.receiveCallSid(): String? = receiveCallRequest().resolvedSid()
 
 fun Application.module() {
     install(WebSockets)
@@ -408,15 +449,16 @@ fun Application.module() {
         }
 
         // TwiML for a connected call (outgoing calls and accepted incoming calls): starts captioning
+        // Settings come from the query string (see callTwimlUrl); missing ones use the defaults.
         get("/api/twiml") {
-            call.respondText(callTwiml(), ContentType.Application.Xml)
+            call.respondText(callTwiml(transcriptionSettings()), ContentType.Application.Xml)
         }
         post("/api/twiml") {
-            call.respondText(callTwiml(), ContentType.Application.Xml)
+            call.respondText(callTwiml(transcriptionSettings()), ContentType.Application.Xml)
         }
         // Gather loop, used by CAPTION_MODE=gather and as the fallback if real-time transcription fails
         post("/api/twiml/gather") {
-            call.respondText(GATHER_TWIML, ContentType.Application.Xml)
+            call.respondText(gatherTwiml(transcriptionSettings()), ContentType.Application.Xml)
         }
         // Keeps a real-time-transcribed call open without restarting the transcription
         post("/api/twiml/hold") {
@@ -460,9 +502,10 @@ fun Application.module() {
                     // Keep the other party's captions working: switch this call to the Gather loop.
                     // Note this replaces the TwiML, which also ends the mic media stream.
                     if (callSid != null && !callSid.startsWith(TEST_SID_PREFIX) && initTwilio()) {
+                        val settings = transcriptionSettings()
                         try {
                             Call.updater(callSid)
-                                .setUrl(URI.create("$publicBaseUrl/api/twiml/gather"))
+                                .setUrl(URI.create("$publicBaseUrl/api/twiml/gather?${settings.toQuery()}"))
                                 .setMethod(HttpMethod.POST)
                                 .update()
                             println(">>> [SERVER] FELL BACK TO GATHER CAPTIONING: sid=$callSid")
@@ -506,7 +549,7 @@ fun Application.module() {
             }
 
             // Continue gathering speech without hanging up
-            call.respondText(GATHER_TWIML, ContentType.Application.Xml)
+            call.respondText(gatherTwiml(transcriptionSettings()), ContentType.Application.Xml)
         }
 
         // Twilio status callback for call progress (outgoing calls are registered in /api/make-call;
@@ -570,7 +613,8 @@ fun Application.module() {
 
         // App user accepted the incoming call: move the caller into the transcription loop
         post("/api/incoming-call/accept") {
-            val callSid = receiveCallSid()
+            val request = receiveCallRequest()
+            val callSid = request.resolvedSid()
             if (callSid == null) {
                 call.respond(SimpleResponse(status = "error", error = "No callSid provided."))
                 return@post
@@ -588,7 +632,7 @@ fun Application.module() {
                 }
                 try {
                     Call.updater(callSid)
-                        .setUrl(URI.create("$publicBaseUrl/api/twiml"))
+                        .setUrl(callTwimlUrl(request.transcriptionSettings()))
                         .setMethod(HttpMethod.POST)
                         .update()
                 } catch (e: Exception) {
@@ -674,13 +718,14 @@ fun Application.module() {
                 val formattedTo = toE164(request.toPhoneNumber)
                 val formattedFrom = toE164(rawFromNumber)
 
-                val webhook = request.webhookUrl?.takeIf { it.isNotBlank() }
-                    ?: "$publicBaseUrl/api/twiml"
+                // A caller-supplied webhook is used as-is; the transcription settings only apply to ours
+                val webhook = request.webhookUrl?.takeIf { it.isNotBlank() }?.let { URI.create(it) }
+                    ?: callTwimlUrl(request.transcriptionSettings())
 
                 val twilioCall = Call.creator(
                     PhoneNumber(formattedTo),
                     PhoneNumber(formattedFrom),
-                    URI.create(webhook)
+                    webhook
                 )
                     .setStatusCallback(URI.create("$publicBaseUrl/api/call-status"))
                     .setStatusCallbackEvent(listOf("initiated", "ringing", "answered", "completed"))

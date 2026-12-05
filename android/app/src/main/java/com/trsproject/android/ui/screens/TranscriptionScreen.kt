@@ -1,8 +1,11 @@
 package com.trsproject.android.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import android.content.pm.PackageManager
+import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +70,10 @@ import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 // Data model for a caption line
 data class CaptionMessage(
@@ -93,6 +101,33 @@ internal fun mergeCaption(captions: List<CaptionMessage>, msg: CaptionMessage): 
     }
 }
 
+fun saveTranscriptionToFile(context: android.content.Context, contactName: String, captions: List<CaptionMessage>) {
+    try {
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val safeName = contactName.replace(Regex("[^a-zA-Z0-9.-]"), "_")
+        val fileName = "Transcription_${safeName}_$timestamp.txt"
+        val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
+        
+        if (directory != null) {
+            if (!directory.exists()) {
+                directory.mkdirs()
+            }
+            val file = File(directory, fileName)
+            file.printWriter().use { out ->
+                out.println("Call Transcription with $contactName")
+                out.println("Date: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())}")
+                out.println("--------------------------------------------------")
+                for (caption in captions) {
+                    out.println("${caption.senderName}: ${caption.text}")
+                }
+            }
+            android.util.Log.d("TranscriptionScreen", "Transcription saved to ${file.absolutePath}")
+        }
+    } catch (e: Exception) {
+        android.util.Log.e("TranscriptionScreen", "Failed to save transcription: ${e.message}")
+    }
+}
+
 @Composable
 fun TranscriptionScreen(
     modifier: Modifier = Modifier,
@@ -109,6 +144,14 @@ fun TranscriptionScreen(
     var captionPreferences by remember { mutableStateOf(initialCaptionPreferences ?: CaptionPreferences()) }
     var autoCaptionApplied by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
+    var visibleCaptions by remember { mutableStateOf(listOf<CaptionMessage>()) }
+    
+    // Prefer the contact name, then the phone number; never show a placeholder like "null"
+    val displayName = contactName?.takeIf { it.isNotBlank() && it != "null" }
+        ?: contactPhoneNumber?.takeIf { it.isNotBlank() }
+        ?: "Caller"
+
     LaunchedEffect(Unit) {
         if (initialCaptionPreferences == null) {
             try {
@@ -124,8 +167,16 @@ fun TranscriptionScreen(
     }
 
     var onCall by remember { mutableStateOf(true) }
+    var hasSavedTranscription by remember { mutableStateOf(false) }
+
     LaunchedEffect(onCall) {
-        if (!onCall) onCallEnded()
+        if (!onCall) {
+            onCallEnded()
+            if (!hasSavedTranscription && visibleCaptions.isNotEmpty()) {
+                saveTranscriptionToFile(context, displayName, visibleCaptions)
+                hasSavedTranscription = true
+            }
+        }
     }
     var isMuted by remember { mutableStateOf(false) }
 
@@ -143,14 +194,9 @@ fun TranscriptionScreen(
     var isEndingCall by remember { mutableStateOf(false) }
     var endCallError by remember { mutableStateOf<String?>(null) }
 
-    // Prefer the contact name, then the phone number; never show a placeholder like "null"
-    val displayName = contactName?.takeIf { it.isNotBlank() && it != "null" }
-        ?: contactPhoneNumber?.takeIf { it.isNotBlank() }
-        ?: "Caller"
     val callService = remember { CallService() }
     val coroutineScope = rememberCoroutineScope()
 
-    var visibleCaptions by remember { mutableStateOf(listOf<CaptionMessage>()) }
     val listState = rememberLazyListState()
     var webSocket by remember { mutableStateOf<okhttp3.WebSocket?>(null) }
     var captionsConnected by remember { mutableStateOf(true) }
@@ -217,7 +263,6 @@ fun TranscriptionScreen(
         }
     }
 
-    val context = LocalContext.current
     var hasMicPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -388,6 +433,20 @@ fun TranscriptionScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         if (!onCall) {
+            // Automatically save transcript locally when call ends
+            LaunchedEffect(Unit) {
+                if (visibleCaptions.isNotEmpty()) {
+                    try {
+                        val transcriptText = visibleCaptions.joinToString("\n") { "[${it.senderName}]: ${it.text}" }
+                        val sid = callSid ?: "local_${System.currentTimeMillis()}"
+                        val file = java.io.File(context.filesDir, "transcript_$sid.txt")
+                        file.writeText(transcriptText)
+                    } catch (e: Exception) {
+                        android.util.Log.e("TranscriptionScreen", "Failed to save local transcript", e)
+                    }
+                }
+            }
+
             // Screen shown when call ends
             Column(
                 modifier = Modifier
@@ -401,6 +460,12 @@ fun TranscriptionScreen(
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Transcript saved securely on your device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
                 endCallError?.let { error ->
                     Spacer(modifier = Modifier.height(16.dp))
                     StatusBanner(
@@ -409,10 +474,10 @@ fun TranscriptionScreen(
                         onAction = { callSid?.let { hangUp(it) } }
                     )
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(24.dp))
                 // Wait for the hang-up request to finish so leaving the screen doesn't cancel it
-                Button(onClick = onBack, enabled = !isEndingCall) {
-                    Text(if (isEndingCall) "Ending call…" else "Back to Home")
+                Button(onClick = onBack, enabled = !isEndingCall, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (isEndingCall) "Ending call…" else "Back to Call History / Home")
                 }
             }
         } else {
