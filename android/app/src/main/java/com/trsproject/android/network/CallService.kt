@@ -72,11 +72,14 @@ data class CallEvent(
     }
 }
 
-class CallService(private val baseUrl: String = getHttpBaseUrl()) {
+class CallService(
+    private val baseUrl: String = getHttpBaseUrl(),
+    // Generous: the hosted server can take a while to wake up, and Twilio API calls are slow
+    readTimeoutMs: Long = 30_000
+) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-        // Generous: the hosted server can take a while to wake up, and Twilio API calls are slow
-        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(readTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         .build()
 
     // WebSockets can sit idle for long stretches (no one speaking), so no read timeout;
