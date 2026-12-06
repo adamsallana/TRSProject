@@ -46,7 +46,6 @@ import com.trsproject.android.ui.screens.ErrorScreen
 import com.trsproject.android.ui.screens.TranscriptsScreen
 import com.trsproject.android.ui.screens.HomeScreen
 import com.trsproject.android.ui.screens.IncomingCallScreen
-import com.trsproject.android.ui.screens.NotificationsScreen
 import com.trsproject.android.ui.screens.OutgoingCallScreen
 import com.trsproject.android.ui.screens.PersonalInfoScreen
 import com.trsproject.android.ui.screens.SecuritySettingsScreen
@@ -489,7 +488,6 @@ fun MainApp() {
                 },
                 onNavigateToPersonalInfo = { currentScreen = Screen.PERSONAL_INFO },
                 onNavigateToCaptionSettings = { currentScreen = Screen.CAPTION_SETTINGS },
-                onNavigateToNotifications = { currentScreen = Screen.NOTIFICATIONS },
                 onNavigateToSecurity = { currentScreen = Screen.SECURITY_SETTINGS },
                 onNavigateToCallHistory = { currentScreen = Screen.CALL_HISTORY },
                 onNavigateToTranscripts = { currentScreen = Screen.TRANSCRIPTS }
@@ -502,10 +500,6 @@ fun MainApp() {
                 }
             )
             Screen.CAPTION_SETTINGS -> CaptionSettingsScreen(
-                modifier = Modifier.padding(innerPadding),
-                onBack = { currentScreen = Screen.ACCOUNT }
-            )
-            Screen.NOTIFICATIONS -> NotificationsScreen(
                 modifier = Modifier.padding(innerPadding),
                 onBack = { currentScreen = Screen.ACCOUNT }
             )

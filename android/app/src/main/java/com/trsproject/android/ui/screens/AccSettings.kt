@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.ButtonDefaults
@@ -68,7 +67,6 @@ fun AccountScreen(
     onSignOut: () -> Unit = {},
     onNavigateToPersonalInfo: () -> Unit = {},
     onNavigateToCaptionSettings: () -> Unit = {},
-    onNavigateToNotifications: () -> Unit = {},
     onNavigateToSecurity: () -> Unit = {},
     onNavigateToCallHistory: () -> Unit = {},
     onNavigateToTranscripts: () -> Unit = {}
@@ -228,13 +226,6 @@ fun AccountScreen(
                             title = "Captioning & Speech",
                             subtitle = "Font size, transcription language, audio source",
                             onClick = onNavigateToCaptionSettings
-                        )
-
-                        SettingsItem(
-                            icon = Icons.Default.Notifications,
-                            title = "Notifications",
-                            subtitle = "Call alerts and transcription summaries",
-                            onClick = onNavigateToNotifications
                         )
 
                         SettingsItem(
