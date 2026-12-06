@@ -16,13 +16,14 @@ import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 
 import kotlin.time.Duration.Companion.seconds
 
 object SupabaseService {
 
     // Initialized Supabase Client using BuildConfig parameters
-    val client: SupabaseClient by lazy {
+    private val defaultClient: SupabaseClient by lazy {
         createSupabaseClient(
             supabaseUrl = BuildConfig.SUPABASE_URL,
             supabaseKey = BuildConfig.SUPABASE_ANON_KEY
@@ -32,6 +33,22 @@ object SupabaseService {
             install(Postgrest)
             install(Auth)
         }
+    }
+
+    @Volatile
+    private var clientOverride: SupabaseClient? = null
+
+    val client: SupabaseClient
+        get() = clientOverride ?: defaultClient
+
+    /**
+     * Tests only: routes every Supabase call through [testClient] (e.g. one pointed at a mock
+     * server) instead of the real project. Pass null to restore the default client.
+     */
+    @VisibleForTesting
+    fun setClientForTesting(testClient: SupabaseClient?) {
+        clientOverride = testClient
+        clearCache()
     }
 
     // --- In-Memory Caching ---

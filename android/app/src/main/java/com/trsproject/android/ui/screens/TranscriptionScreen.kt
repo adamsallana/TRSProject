@@ -137,6 +137,7 @@ fun TranscriptionScreen(
     callSid: String? = null,
     callEvents: Flow<CallEvent> = emptyFlow(),
     initialCaptionPreferences: CaptionPreferences? = null,
+    callService: CallService = remember { CallService() },
     /** Called once the call ends (either side hung up), while the "Call Ended" view is shown. */
     onCallEnded: () -> Unit = {},
     onBack: () -> Unit = {}
@@ -194,7 +195,6 @@ fun TranscriptionScreen(
     var isEndingCall by remember { mutableStateOf(false) }
     var endCallError by remember { mutableStateOf<String?>(null) }
 
-    val callService = remember { CallService() }
     val coroutineScope = rememberCoroutineScope()
 
     val listState = rememberLazyListState()

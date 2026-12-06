@@ -50,6 +50,7 @@ fun OutgoingCallScreen(
     callEvents: Flow<CallEvent>,
     modifier: Modifier = Modifier,
     callService: CallService = remember { CallService() },
+    lostCallRecoveryMs: Long = LOST_CALL_RECOVERY_MS,
     onConnected: (callSid: String) -> Unit = {},
     onFinished: () -> Unit = {}
 ) {
@@ -88,7 +89,7 @@ fun OutgoingCallScreen(
             result.mayHaveSucceeded -> {
                 // The server may have placed the call anyway; give its status events time to arrive
                 recoveringLostCall = true
-                val found = withTimeoutOrNull(LOST_CALL_RECOVERY_MS) {
+                val found = withTimeoutOrNull(lostCallRecoveryMs) {
                     snapshotFlow { callSid }.filterNotNull().first()
                 }
                 recoveringLostCall = false
