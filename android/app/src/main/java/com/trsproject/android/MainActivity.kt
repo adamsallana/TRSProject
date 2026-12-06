@@ -105,7 +105,10 @@ private val SIGNED_OUT_SCREENS = setOf(Screen.AUTH, Screen.ERROR)
 private val IN_CALL_SCREENS = setOf(Screen.OUTGOING_CALL, Screen.INCOMING_CALL, Screen.TRANSCRIPTION)
 
 @Composable
-fun MainApp() {
+fun MainApp(
+    // Tests pass one pointed at a mock server so the app never reaches the real call server
+    callService: CallService = remember { CallService() }
+) {
     val context = LocalContext.current
     var currentScreen by remember { mutableStateOf(Screen.AUTH) }
     var activeCall by remember { mutableStateOf<ActiveCall?>(null) }
@@ -117,7 +120,6 @@ fun MainApp() {
     var callStartTimeMs by remember { mutableStateOf<Long?>(null) }
     var currentCallLogged by remember { mutableStateOf(false) }
 
-    val callService = remember { CallService() }
     val appScope = rememberCoroutineScope()
     // Call events from the server, re-emitted to whichever call screen is showing
     val callEvents = remember { MutableSharedFlow<CallEvent>(extraBufferCapacity = 32) }
