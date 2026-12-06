@@ -210,6 +210,23 @@ class AuthIntegrationTest {
         composeRule.onNodeWithText("URL:", substring = true).assertDoesNotExist()
     }
 
+    @Test
+    fun login_serverUnavailable503_showsErrorOnAuthScreen() {
+        signInResponse = MockResponse()
+            .setResponseCode(503)
+            .setHeader("Content-Type", "text/html")
+            .setBody("<html><body>Service Unavailable</body></html>")
+
+        signIn(email = "user@example.com", password = "hunter22")
+        waitForAuthError()
+
+        assertStillOnAuthScreen()
+        // A readable message, not the raw response or request details
+        composeRule.onNodeWithText("<html", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText(TEST_ANON_KEY, substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("URL:", substring = true).assertDoesNotExist()
+    }
+
     // ---- Register ----
 
     @Test

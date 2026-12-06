@@ -64,8 +64,7 @@ internal fun authErrorMessage(e: Exception, isSignUp: Boolean): String = when {
 @Composable
 fun AuthScreen(
     modifier: Modifier = Modifier,
-    onSignInSuccess: () -> Unit = {},
-    onSignInError: () -> Unit = {}
+    onSignInSuccess: () -> Unit = {}
 ) {
     var isSignUp by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }

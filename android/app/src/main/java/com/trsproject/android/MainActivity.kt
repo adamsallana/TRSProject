@@ -42,7 +42,6 @@ import com.trsproject.android.ui.screens.AuthScreen
 import com.trsproject.android.ui.screens.CallHistoryScreen
 import com.trsproject.android.ui.screens.CaptionSettingsScreen
 import com.trsproject.android.ui.screens.DialerScreen
-import com.trsproject.android.ui.screens.ErrorScreen
 import com.trsproject.android.ui.screens.TranscriptsScreen
 import com.trsproject.android.ui.screens.HomeScreen
 import com.trsproject.android.ui.screens.IncomingCallScreen
@@ -101,7 +100,7 @@ private suspend fun loadLineNumber(): String? {
     }
 }
 
-private val SIGNED_OUT_SCREENS = setOf(Screen.AUTH, Screen.ERROR)
+private val SIGNED_OUT_SCREENS = setOf(Screen.AUTH)
 private val IN_CALL_SCREENS = setOf(Screen.OUTGOING_CALL, Screen.INCOMING_CALL, Screen.TRANSCRIPTION)
 
 @Composable
@@ -276,8 +275,7 @@ fun MainApp(
         when (currentScreen) {
             Screen.AUTH -> AuthScreen(
                 modifier = Modifier.padding(innerPadding),
-                onSignInSuccess = { currentScreen = Screen.HOME },
-                onSignInError = { currentScreen = Screen.ERROR }
+                onSignInSuccess = { currentScreen = Screen.HOME }
             )
 
             Screen.HOME -> HomeScreen(
@@ -541,14 +539,6 @@ fun MainApp(
                     currentScreen = Screen.TRANSCRIPTS_LIST
                 }
             }
-
-            Screen.ERROR -> ErrorScreen(
-                modifier = Modifier.padding(innerPadding),
-                onBackToLogin = { currentScreen = Screen.AUTH },
-                onSignUpClick = {
-                    currentScreen = Screen.AUTH
-                }
-            )
         }
     }
 }
